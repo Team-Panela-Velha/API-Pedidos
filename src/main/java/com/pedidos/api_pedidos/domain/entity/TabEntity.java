@@ -18,8 +18,26 @@ public class TabEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "total_value", nullable = false, precision = 8, scale = 2)
+    @Column(name = "total_value", nullable = false, precision = 12, scale = 2)
     private BigDecimal totalValue;
+
+    @Column(nullable = false, precision = 12, scale = 2)
+    private BigDecimal subtotal = BigDecimal.ZERO;
+
+    @Column(name = "service_fee_rate", nullable = false, precision = 5, scale = 4)
+    private BigDecimal serviceFeeRate = new BigDecimal("0.0500");
+
+    @Column(name = "service_fee_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal serviceFeeAmount = BigDecimal.ZERO;
+
+    @Column(name = "discount_base", nullable = false, precision = 12, scale = 2)
+    private BigDecimal discountBase = BigDecimal.ZERO;
+
+    @Column(name = "discount_rate", nullable = false, precision = 5, scale = 4)
+    private BigDecimal discountRate = BigDecimal.ZERO;
+
+    @Column(name = "discount_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal discountAmount = BigDecimal.ZERO;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -50,7 +68,9 @@ public class TabEntity {
     public TabEntity() {}
 
     public TabEntity(BigDecimal totalValue, TableEntity table) {
-        this.totalValue = totalValue;
+        this.totalValue = totalValue == null ? BigDecimal.ZERO : totalValue;
+        this.subtotal = this.totalValue;
+        this.discountBase = this.totalValue;
         this.table = table;
         this.closed = false;
         this.status = TabStatus.OPEN;
@@ -61,6 +81,19 @@ public class TabEntity {
 
     public BigDecimal getTotalValue() { return totalValue; }
     public void setTotalValue(BigDecimal totalValue) { this.totalValue = totalValue; }
+
+    public BigDecimal getSubtotal() { return subtotal; }
+    public void setSubtotal(BigDecimal subtotal) { this.subtotal = subtotal; }
+    public BigDecimal getServiceFeeRate() { return serviceFeeRate; }
+    public void setServiceFeeRate(BigDecimal serviceFeeRate) { this.serviceFeeRate = serviceFeeRate; }
+    public BigDecimal getServiceFeeAmount() { return serviceFeeAmount; }
+    public void setServiceFeeAmount(BigDecimal serviceFeeAmount) { this.serviceFeeAmount = serviceFeeAmount; }
+    public BigDecimal getDiscountBase() { return discountBase; }
+    public void setDiscountBase(BigDecimal discountBase) { this.discountBase = discountBase; }
+    public BigDecimal getDiscountRate() { return discountRate; }
+    public void setDiscountRate(BigDecimal discountRate) { this.discountRate = discountRate; }
+    public BigDecimal getDiscountAmount() { return discountAmount; }
+    public void setDiscountAmount(BigDecimal discountAmount) { this.discountAmount = discountAmount; }
 
     public TabStatus getStatus() { return status; }
     public void setStatus(TabStatus status) { this.status = status; }

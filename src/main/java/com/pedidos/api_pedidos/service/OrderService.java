@@ -25,6 +25,7 @@ import com.pedidos.api_pedidos.dto.order.OrderRequest;
 import com.pedidos.api_pedidos.dto.order.OrderResponse;
 import com.pedidos.api_pedidos.dto.order_item.OrderItemRequest;
 import com.pedidos.api_pedidos.dto.order_item.OrderItemResponse;
+import com.pedidos.api_pedidos.dto.item_extra.ItemExtraRequest;
 import com.pedidos.api_pedidos.repository.ExtraRepository;
 import com.pedidos.api_pedidos.repository.ItemExtraRepository;
 import com.pedidos.api_pedidos.repository.OrderItemRepository;
@@ -86,15 +87,42 @@ public class OrderService {
 
     @Transactional
     public OrderResponse markDelivered(Long id) {
+        return transitionStatus(id, OrderStatus.DELIVERED);
+    }
+
+    @Transactional
+    public OrderResponse transitionStatus(Long id, OrderStatus newStatus) {
         OrderEntity order = repository.findByIdForUpdate(id)
                 .orElseThrow(() -> new com.pedidos.api_pedidos.exception.ResourceNotFoundException("Pedido não encontrado: " + id));
         tabRepository.findByIdForUpdate(order.getTab().getId())
                 .orElseThrow(() -> new com.pedidos.api_pedidos.exception.ResourceNotFoundException("Comanda não encontrada"));
-        if (!order.getDelivered()) {
+
+        OrderStatus current = order.getStatus();
+        boolean valid = (current == OrderStatus.RECEIVED &&
+                (newStatus == OrderStatus.IN_PREPARATION || newStatus == OrderStatus.CANCELLED))
+                || (current == OrderStatus.IN_PREPARATION &&
+                (newStatus == OrderStatus.READY || newStatus == OrderStatus.CANCELLED))
+                || (current == OrderStatus.READY && newStatus == OrderStatus.DELIVERED);
+        if (!valid) {
+            throw new com.pedidos.api_pedidos.exception.ConflictException(
+                    "Transição de status inválida: " + current + " → " + newStatus);
+        }
+
+        order.setStatus(newStatus);
+        order.setStatusUpdatedAt(java.time.Instant.now());
+        if (newStatus == OrderStatus.DELIVERED) {
             order.setDelivered(true);
             order.setDeliveredAt(java.time.Instant.now());
-            order = repository.save(order);
         }
+        if (newStatus == OrderStatus.CANCELLED) order.setCancelledAt(java.time.Instant.now());
+        order = repository.save(order);
+        List<OrderItemEntity> items = orderItemRepository.findByOrderId(id);
+        items.forEach(item -> item.setStatus(newStatus));
+        orderItemRepository.saveAll(items);
+        if (order.getTab().getTable() != null) {
+            fcmService.notifyTable(order.getTab().getTable().getId(), newStatus);
+        }
+        if (newStatus == OrderStatus.CANCELLED) tabService.recalculateTotalValue(order.getTab().getId());
         return toDetailedResponse(order);
     }
     
@@ -139,35 +167,7 @@ public class OrderService {
 //     }
 
     public void deleteOrder(Long orderId) {
-        OrderEntity order = repository.findById(orderId)
-                .orElseThrow(() -> new RuntimeException("Order not found"));
-
-        List<OrderItemEntity> items = orderItemRepository.findByOrderId(orderId);
-
-        // Valida que todos os itens estão em RECEIVED
-        for (OrderItemEntity item : items) {
-            if (item.getStatus() != OrderStatus.RECEIVED) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "Cannot delete order with items not in RECEIVED status");
-            }
-        }
-
-        // Deleta items extras primeiro
-        for (OrderItemEntity item : items) {
-            List<ItemExtraEntity> extras = itemExtraRepository.findByOrderItemId(item.getId());
-            itemExtraRepository.deleteAll(extras);
-            orderItemRepository.delete(item);
-        }
-
-        // Deleta a ordem
-        Long tabId = order.getTab().getId();
-        repository.delete(order);
-
-        // Recalcula o total da comanda
-        tabService.recalculateTotalValue(tabId);
-
-        // Notifica garçons sobre a remoção do pedido
-        fcmService.notifyWaiter(tabId);
+        transitionStatus(orderId, OrderStatus.CANCELLED);
     }
 
     // ── Cria pedido com itens e extras ────────────────────────────────────────
@@ -190,7 +190,9 @@ public class OrderService {
                 return toDetailedResponse(existing.get());
             }
         }
-        TabEntity tab = tabRepository.findById(request.getTabId())
+        // Serialize order creation for a tab so concurrent requests cannot bypass
+        // per-order product quantity checks or race the tab total recalculation.
+        TabEntity tab = tabRepository.findByIdForUpdate(request.getTabId())
                 .orElseThrow(() -> new RuntimeException("Tab not found"));
 
         if (Boolean.TRUE.equals(tab.getClosed())) {
@@ -198,9 +200,17 @@ public class OrderService {
         }
 
         List<OrderItemRequest> itemRequests = request.getItems();
+        java.util.Map<Long, Integer> quantityByProduct = new java.util.HashMap<>();
         for (OrderItemRequest itemReq : itemRequests) {
-            if (itemReq == null || itemReq.getProductId() == null || itemReq.getQuantity() == null || itemReq.getQuantity() <= 0) {
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Invalid product or quantity");
+            if (itemReq == null || itemReq.getProductId() == null || itemReq.getQuantity() == null
+                    || itemReq.getQuantity() < 1 || itemReq.getQuantity() > 30) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "A quantidade do produto deve estar entre 1 e 30");
+            }
+            int totalQuantity = quantityByProduct.merge(itemReq.getProductId(), (int) itemReq.getQuantity(), Integer::sum);
+            if (totalQuantity > 30) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "O produto " + itemReq.getProductId() + " excede o limite de 30 unidades por pedido");
             }
             if (itemReq.getObservation() != null && itemReq.getObservation().length() > 140) {
                 throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Observation exceeds 140 characters");
@@ -210,11 +220,20 @@ public class OrderService {
             if (!Boolean.TRUE.equals(product.getAvailable())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Product unavailable: " + product.getId());
             }
-            List<Long> extraIds = itemReq.getExtraIds();
-            if (extraIds != null && !extraIds.isEmpty()) {
+            List<ItemExtraRequest> requestedExtras = itemReq.getExtras();
+            if (requestedExtras != null && !requestedExtras.isEmpty()) {
+                Set<Long> requestedIds = new HashSet<>();
+                for (ItemExtraRequest requestedExtra : requestedExtras) {
+                    if (requestedExtra == null || requestedExtra.getExtraId() == null || requestedExtra.getQuantity() == null
+                            || requestedExtra.getQuantity() < 1 || requestedExtra.getQuantity() > 3
+                            || !requestedIds.add(requestedExtra.getExtraId())) {
+                        throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                                "Cada adicional deve ter extraId único e quantity entre 1 e 3");
+                    }
+                }
                 Set<Long> allowed = productExtraRepository.findActiveByProductId(product.getId()).stream()
                         .map(pe -> pe.getExtra().getId()).collect(Collectors.toSet());
-                if (new HashSet<>(extraIds).size() != extraIds.size() || !allowed.containsAll(extraIds)) {
+                if (!allowed.containsAll(requestedIds)) {
                     throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Invalid extras for product");
                 }
             }
@@ -231,12 +250,12 @@ public class OrderService {
                         itemReq.getObservation(), product.getPrice());
                 item = orderItemRepository.save(item);
 
-                List<Long> extraIds = itemReq.getExtraIds();
-                if (extraIds != null && !extraIds.isEmpty()) {
-                    for (Long extraId : extraIds) {
-                        ExtraEntity extra = extraRepository.findByIdAndDeletedAtIsNull(extraId)
-                                .orElseThrow(() -> new RuntimeException("Extra not found: " + extraId));
-                        ItemExtraEntity itemExtra = new ItemExtraEntity(item, extra);
+                List<ItemExtraRequest> requestedExtras = itemReq.getExtras();
+                if (requestedExtras != null && !requestedExtras.isEmpty()) {
+                    for (ItemExtraRequest requestedExtra : requestedExtras) {
+                        ExtraEntity extra = extraRepository.findByIdAndDeletedAtIsNull(requestedExtra.getExtraId())
+                                .orElseThrow(() -> new RuntimeException("Extra not found: " + requestedExtra.getExtraId()));
+                        ItemExtraEntity itemExtra = new ItemExtraEntity(item, extra, requestedExtra.getQuantity());
                         itemExtraRepository.save(itemExtra);
                     }
                 }
@@ -291,7 +310,7 @@ public class OrderService {
     }
 
     public void delete(Long id) {
-        repository.deleteById(id);
+        transitionStatus(id, OrderStatus.CANCELLED);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -305,7 +324,8 @@ public class OrderService {
                             .map(ie -> new ExtraResponse(
                                     ie.getExtra().getId(),
                                     ie.getExtra().getName(),
-                                    ie.getExtra().getPrice(),
+                                    ie.getUnitPriceSnapshot() != null ? ie.getUnitPriceSnapshot() : ie.getExtra().getPrice(),
+                                    ie.getQuantity(),
                                     ie.getExtra().getCreatedAt(), ie.getExtra().getCreatedBy(),
                                     ie.getExtra().getUpdatedAt(), ie.getExtra().getUpdatedBy(),
                                     ie.getExtra().getDeletedAt(), ie.getExtra().getDeletedBy()))
@@ -328,7 +348,11 @@ public class OrderService {
         String tableCode = tab != null && tab.getTable() != null ? tab.getTable().getCode() : null;
         OrderResponse response = new OrderResponse(order.getId(), tabId, items, order.getCreatedAt(),
                 order.getDelivered(), order.getDeliveredAt(), tableCode,
-                tab != null ? tab.getClosed() : null, order.getStatus());
+                tab != null ? tab.getClosed() : null, order.getStatus(),
+                tab != null ? tab.getSubtotal() : null, tab != null ? tab.getServiceFeeRate() : null,
+                tab != null ? tab.getServiceFeeAmount() : null, tab != null ? tab.getDiscountBase() : null,
+                tab != null ? tab.getDiscountRate() : null, tab != null ? tab.getDiscountAmount() : null,
+                tab != null ? tab.getTotalValue() : null);
         response.setTableNumber(tab != null && tab.getTable() != null ? tab.getTable().getNumber() : null);
         return response;
     }

@@ -20,6 +20,9 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
     Optional<OrderEntity> findByIdForUpdate(@Param("id") Long id);
     long countByTabIdAndDeliveredFalse(Long tabId);
 
+    @Query("select count(o) from OrderEntity o where o.tab.id = :tabId and o.status not in (com.pedidos.api_pedidos.domain.enums.OrderStatus.DELIVERED, com.pedidos.api_pedidos.domain.enums.OrderStatus.CANCELLED)")
+    long countOpenOrdersByTabId(@Param("tabId") Long tabId);
+
     @Query("select count(o) from OrderEntity o where o.tab.id = :tabId")
     long countByTabId(Long tabId);
 }

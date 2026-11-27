@@ -13,6 +13,7 @@ import com.pedidos.api_pedidos.domain.entity.OrderEntity;
 import com.pedidos.api_pedidos.domain.entity.TabEntity;
 import com.pedidos.api_pedidos.domain.entity.TableEntity;
 import com.pedidos.api_pedidos.domain.enums.TabStatus;
+import com.pedidos.api_pedidos.domain.enums.OrderStatus;
 import com.pedidos.api_pedidos.dto.tab.StartTabRequest;
 import com.pedidos.api_pedidos.dto.tab.TabRequest;
 import com.pedidos.api_pedidos.dto.tab.TabResponse;
@@ -35,6 +36,7 @@ public class TabService {
     private final ItemExtraRepository itemExtraRepository;
     private final UserRepository userRepository;
     private final AuditorAware<Long> auditorAware;
+    private final TabFinancialCalculator financialCalculator = new TabFinancialCalculator();
 
     public TabService(TabRepository repository, TableRepository tableRepository,
                       OrderRepository orderRepository, OrderItemRepository orderItemRepository,
@@ -81,7 +83,7 @@ public class TabService {
             throw new ConflictException("A comanda já está fechada");
         }
 
-        long pendingOrders = orderRepository.countByTabIdAndDeliveredFalse(id);
+        long pendingOrders = orderRepository.countOpenOrdersByTabId(id);
         if (pendingOrders > 0) {
             throw new ConflictException("A comanda possui " + pendingOrders + " pedido(s) não entregue(s)");
         }
@@ -103,8 +105,10 @@ public class TabService {
         TableEntity table = tableRepository.findByIdAndDeletedAtIsNull(request.getTableId())
                 .orElseThrow(() -> new ResourceNotFoundException("Mesa não encontrada: " + request.getTableId()));
 
-        TabEntity entity = new TabEntity(request.getTotalValue(), table);
+        TabEntity entity = new TabEntity(BigDecimal.ZERO, table);
         entity = repository.save(entity);
+        recalculateTotalValue(entity.getId());
+        entity = repository.findById(entity.getId()).orElse(entity);
 
         return toResponse(entity);
     }
@@ -116,9 +120,10 @@ public class TabService {
         TableEntity table = tableRepository.findByIdAndDeletedAtIsNull(request.getTableId())
                 .orElseThrow(() -> new ResourceNotFoundException("Mesa não encontrada: " + request.getTableId()));
 
-        entity.setTotalValue(request.getTotalValue());
         entity.setTable(table);
         entity = repository.save(entity);
+        recalculateTotalValue(id);
+        entity = repository.findById(id).orElse(entity);
 
         return toResponse(entity);
     }
@@ -148,15 +153,16 @@ public class TabService {
                 .orElseThrow(() -> new ResourceNotFoundException("Comanda não encontrada: " + tabId));
 
         List<OrderEntity> orders = orderRepository.findByTabId(tabId);
-        BigDecimal totalValue = BigDecimal.ZERO;
+        BigDecimal subtotal = BigDecimal.ZERO;
 
         for (OrderEntity order : orders) {
+            if (order.getStatus() == OrderStatus.CANCELLED) continue;
             List<com.pedidos.api_pedidos.domain.entity.OrderItemEntity> items = orderItemRepository.findByOrderId(order.getId());
             
             for (com.pedidos.api_pedidos.domain.entity.OrderItemEntity item : items) {
                 // Adiciona (quantidade * preço unitário do snapshot)
                 BigDecimal itemTotal = item.getUnitPriceSnapshot().multiply(BigDecimal.valueOf(item.getQuantity()));
-                totalValue = totalValue.add(itemTotal);
+                subtotal = subtotal.add(itemTotal);
 
                 // Adiciona os extras
                 List<com.pedidos.api_pedidos.domain.entity.ItemExtraEntity> extras = 
@@ -164,12 +170,20 @@ public class TabService {
                 for (com.pedidos.api_pedidos.domain.entity.ItemExtraEntity extra : extras) {
                     BigDecimal extraPrice = extra.getUnitPriceSnapshot() != null
                             ? extra.getUnitPriceSnapshot() : extra.getExtra().getPrice();
-                    totalValue = totalValue.add(extraPrice.multiply(BigDecimal.valueOf(item.getQuantity())));
+                    subtotal = subtotal.add(extraPrice.multiply(BigDecimal.valueOf(extra.getQuantity()))
+                            .multiply(BigDecimal.valueOf(item.getQuantity())));
                 }
             }
         }
 
-        tab.setTotalValue(totalValue);
+        TabFinancialCalculator.Breakdown breakdown = financialCalculator.calculate(subtotal);
+        tab.setSubtotal(breakdown.subtotal());
+        tab.setServiceFeeRate(breakdown.serviceFeeRate());
+        tab.setServiceFeeAmount(breakdown.serviceFeeAmount());
+        tab.setDiscountBase(breakdown.discountBase());
+        tab.setDiscountRate(breakdown.discountRate());
+        tab.setDiscountAmount(breakdown.discountAmount());
+        tab.setTotalValue(breakdown.totalValue());
         repository.save(tab);
     }
 
@@ -179,7 +193,8 @@ public class TabService {
         Long tableId = entity.getTable() != null ? entity.getTable().getId() : null;
         String tableCode = entity.getTable() != null ? entity.getTable().getCode() : null;
         TabResponse response = new TabResponse(entity.getId(), entity.getTotalValue(), entity.getClosed(), tableId, tableCode,
-                entity.getOpenedAt(), entity.getCreatedAt());
+                entity.getOpenedAt(), entity.getCreatedAt(), entity.getSubtotal(), entity.getServiceFeeRate(),
+                entity.getServiceFeeAmount(), entity.getDiscountBase(), entity.getDiscountRate(), entity.getDiscountAmount());
         response.setTableNumber(entity.getTable() != null ? entity.getTable().getNumber() : null);
         return response;
     }

@@ -13,7 +13,7 @@ spring:
           model: ${OLLAMA_MODEL}
     mcp:
       client:
-        enabled: true
+        enabled: false
         type: SYNC
         toolcallback:
           enabled: true
@@ -31,6 +31,10 @@ spring:
     hikari:
       connection-timeout: 20000
       maximum-pool-size: 5
+
+  flyway:
+    baseline-on-migrate: true
+    baseline-version: 0
 
   jpa:
     hibernate:

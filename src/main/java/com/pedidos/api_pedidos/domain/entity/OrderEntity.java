@@ -44,6 +44,9 @@ public class OrderEntity {
     @Column(name = "delivered_at")
     private Instant deliveredAt;
 
+    @Column(name = "cancelled_at")
+    private Instant cancelledAt;
+
     public OrderEntity() {}
 
     public OrderEntity(TabEntity tab) {
@@ -71,4 +74,6 @@ public class OrderEntity {
     public void setDelivered(Boolean delivered) { this.delivered = delivered; }
     public Instant getDeliveredAt() { return deliveredAt; }
     public void setDeliveredAt(Instant deliveredAt) { this.deliveredAt = deliveredAt; }
+    public Instant getCancelledAt() { return cancelledAt; }
+    public void setCancelledAt(Instant cancelledAt) { this.cancelledAt = cancelledAt; }
 }
