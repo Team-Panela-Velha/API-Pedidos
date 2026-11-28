@@ -87,42 +87,15 @@ public class OrderService {
 
     @Transactional
     public OrderResponse markDelivered(Long id) {
-        return transitionStatus(id, OrderStatus.DELIVERED);
-    }
-
-    @Transactional
-    public OrderResponse transitionStatus(Long id, OrderStatus newStatus) {
         OrderEntity order = repository.findByIdForUpdate(id)
                 .orElseThrow(() -> new com.pedidos.api_pedidos.exception.ResourceNotFoundException("Pedido não encontrado: " + id));
         tabRepository.findByIdForUpdate(order.getTab().getId())
                 .orElseThrow(() -> new com.pedidos.api_pedidos.exception.ResourceNotFoundException("Comanda não encontrada"));
-
-        OrderStatus current = order.getStatus();
-        boolean valid = (current == OrderStatus.RECEIVED &&
-                (newStatus == OrderStatus.IN_PREPARATION || newStatus == OrderStatus.CANCELLED))
-                || (current == OrderStatus.IN_PREPARATION &&
-                (newStatus == OrderStatus.READY || newStatus == OrderStatus.CANCELLED))
-                || (current == OrderStatus.READY && newStatus == OrderStatus.DELIVERED);
-        if (!valid) {
-            throw new com.pedidos.api_pedidos.exception.ConflictException(
-                    "Transição de status inválida: " + current + " → " + newStatus);
-        }
-
-        order.setStatus(newStatus);
-        order.setStatusUpdatedAt(java.time.Instant.now());
-        if (newStatus == OrderStatus.DELIVERED) {
+        if (!order.getDelivered()) {
             order.setDelivered(true);
             order.setDeliveredAt(java.time.Instant.now());
+            order = repository.save(order);
         }
-        if (newStatus == OrderStatus.CANCELLED) order.setCancelledAt(java.time.Instant.now());
-        order = repository.save(order);
-        List<OrderItemEntity> items = orderItemRepository.findByOrderId(id);
-        items.forEach(item -> item.setStatus(newStatus));
-        orderItemRepository.saveAll(items);
-        if (order.getTab().getTable() != null) {
-            fcmService.notifyTable(order.getTab().getTable().getId(), newStatus);
-        }
-        if (newStatus == OrderStatus.CANCELLED) tabService.recalculateTotalValue(order.getTab().getId());
         return toDetailedResponse(order);
     }
     
@@ -167,7 +140,35 @@ public class OrderService {
 //     }
 
     public void deleteOrder(Long orderId) {
-        transitionStatus(orderId, OrderStatus.CANCELLED);
+        OrderEntity order = repository.findById(orderId)
+                .orElseThrow(() -> new RuntimeException("Order not found"));
+
+        List<OrderItemEntity> items = orderItemRepository.findByOrderId(orderId);
+
+        // Valida que todos os itens estão em RECEIVED
+        for (OrderItemEntity item : items) {
+            if (item.getStatus() != OrderStatus.RECEIVED) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Cannot delete order with items not in RECEIVED status");
+            }
+        }
+
+        // Deleta items extras primeiro
+        for (OrderItemEntity item : items) {
+            List<ItemExtraEntity> extras = itemExtraRepository.findByOrderItemId(item.getId());
+            itemExtraRepository.deleteAll(extras);
+            orderItemRepository.delete(item);
+        }
+
+        // Deleta a ordem
+        Long tabId = order.getTab().getId();
+        repository.delete(order);
+
+        // Recalcula o total da comanda
+        tabService.recalculateTotalValue(tabId);
+
+        // Notifica garçons sobre a remoção do pedido
+        fcmService.notifyWaiter(tabId);
     }
 
     // ── Cria pedido com itens e extras ────────────────────────────────────────
@@ -310,7 +311,7 @@ public class OrderService {
     }
 
     public void delete(Long id) {
-        transitionStatus(id, OrderStatus.CANCELLED);
+        repository.deleteById(id);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

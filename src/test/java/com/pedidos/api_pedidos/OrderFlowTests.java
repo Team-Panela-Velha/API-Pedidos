@@ -22,7 +22,7 @@ import com.pedidos.api_pedidos.service.*;
 
 class OrderFlowTests {
     @Test
-    void markingReadyOrderDeliveredUsesServerTimestamp() {
+    void markingDeliveredIsIdempotentAndUsesServerTimestamp() {
         OrderRepository orders = mock(OrderRepository.class);
         TabRepository tabs = mock(TabRepository.class);
         OrderItemRepository items = mock(OrderItemRepository.class);
@@ -30,7 +30,6 @@ class OrderFlowTests {
         tab.setId(1L);
         OrderEntity order = new OrderEntity(tab);
         order.setId(2L);
-        order.setStatus(com.pedidos.api_pedidos.domain.enums.OrderStatus.READY);
         when(orders.findByIdForUpdate(2L)).thenReturn(Optional.of(order));
         when(orders.save(order)).thenReturn(order);
         when(tabs.findByIdForUpdate(1L)).thenReturn(Optional.of(tab));
@@ -40,14 +39,15 @@ class OrderFlowTests {
                 mock(FcmService.class), mock(TabService.class));
 
         service.markDelivered(2L);
-        Instant deliveredTimestamp = order.getDeliveredAt();
+        Instant firstTimestamp = order.getDeliveredAt();
+        service.markDelivered(2L);
 
         assertEquals(Boolean.TRUE, order.getDelivered());
-        assertNotNull(deliveredTimestamp);
-        assertEquals(com.pedidos.api_pedidos.domain.enums.OrderStatus.DELIVERED, order.getStatus());
+        assertNotNull(firstTimestamp);
+        assertEquals(firstTimestamp, order.getDeliveredAt());
         verify(orders, times(1)).save(order);
-        verify(orders, times(1)).findByIdForUpdate(2L);
-        verify(tabs, times(1)).findByIdForUpdate(1L);
+        verify(orders, times(2)).findByIdForUpdate(2L);
+        verify(tabs, times(2)).findByIdForUpdate(1L);
     }
 
     @Test
@@ -57,7 +57,7 @@ class OrderFlowTests {
         TabEntity tab = new TabEntity(BigDecimal.ZERO, new TableEntity("A1"));
         tab.setId(1L);
         when(tabs.findByIdForUpdate(1L)).thenReturn(Optional.of(tab));
-        when(orders.countOpenOrdersByTabId(1L)).thenReturn(2L);
+        when(orders.countByTabIdAndDeliveredFalse(1L)).thenReturn(2L);
         TabService service = new TabService(tabs, mock(TableRepository.class), orders,
                 mock(OrderItemRepository.class), mock(ItemExtraRepository.class), mock(UserRepository.class),
                 () -> Optional.empty());

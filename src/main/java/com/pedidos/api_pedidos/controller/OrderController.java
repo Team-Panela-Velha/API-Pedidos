@@ -18,7 +18,6 @@ import org.springframework.web.bind.annotation.RestController;
 import com.pedidos.api_pedidos.dto.order.CreateOrderRequest;
 import com.pedidos.api_pedidos.dto.order.OrderRequest;
 import com.pedidos.api_pedidos.dto.order.OrderResponse;
-import com.pedidos.api_pedidos.dto.order.UpdateOrderStatusRequest;
 import com.pedidos.api_pedidos.service.OrderService;
 
 @RestController
@@ -46,14 +45,11 @@ public class OrderController {
         return service.getById(id);
     }
 
-    @PatchMapping("/{id}/status")
-    public OrderResponse updateOrderStatus(@PathVariable Long id, @RequestBody UpdateOrderStatusRequest request) {
-        if (request == null || request.getStatus() == null) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "Status é obrigatório");
-        }
-        return service.transitionStatus(id, request.getStatus());
-    }
+    // TODO
+    // @PutMapping("/{id}/status")
+    // public void updateOrderStatus(@PathVariable Long id, @RequestBody UpdateOrderStatusRequest request) {
+    //     service.updateOrderStatus(id, request);
+    // }
 
     @DeleteMapping("/{id}")
     public void deleteOrder(@PathVariable Long id) {

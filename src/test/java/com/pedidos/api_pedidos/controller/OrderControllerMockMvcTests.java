@@ -5,7 +5,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -22,7 +21,6 @@ import org.springframework.data.domain.Pageable;
 import com.pedidos.api_pedidos.domain.enums.OrderStatus;
 import com.pedidos.api_pedidos.dto.order.CreateOrderRequest;
 import com.pedidos.api_pedidos.dto.order.OrderResponse;
-import com.pedidos.api_pedidos.exception.ConflictException;
 import com.pedidos.api_pedidos.exception.GlobalExceptionHandler;
 import com.pedidos.api_pedidos.exception.ResourceNotFoundException;
 import com.pedidos.api_pedidos.service.OrderService;
@@ -63,29 +61,6 @@ class OrderControllerMockMvcTests {
 
         mvc.perform(get("/orders/404"))
                 .andExpect(status().isNotFound());
-    }
-
-    @Test
-    @DisplayName("CV20/CV21: transição inválida é convertida em HTTP 409")
-    void mapsInvalidTransitionToHttp409() throws Exception {
-        when(service.transitionStatus(8L, OrderStatus.DELIVERED))
-                .thenThrow(new ConflictException("Transição inválida"));
-
-        mvc.perform(patch("/orders/8/status")
-                        .contentType("application/json")
-                        .content("{\"status\":\"DELIVERED\"}"))
-                .andExpect(status().isConflict());
-    }
-
-    @Test
-    @DisplayName("CV21: status ausente é rejeitado sem chamar o serviço")
-    void rejectsMissingStatus() throws Exception {
-        mvc.perform(patch("/orders/8/status")
-                        .contentType("application/json")
-                        .content("{}"))
-                .andExpect(status().isUnprocessableEntity());
-
-        verify(service, never()).transitionStatus(any(), any());
     }
 
     @org.junit.jupiter.api.Test

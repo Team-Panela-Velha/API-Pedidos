@@ -83,7 +83,7 @@ public class TabService {
             throw new ConflictException("A comanda já está fechada");
         }
 
-        long pendingOrders = orderRepository.countOpenOrdersByTabId(id);
+        long pendingOrders = orderRepository.countByTabIdAndDeliveredFalse(id);
         if (pendingOrders > 0) {
             throw new ConflictException("A comanda possui " + pendingOrders + " pedido(s) não entregue(s)");
         }
