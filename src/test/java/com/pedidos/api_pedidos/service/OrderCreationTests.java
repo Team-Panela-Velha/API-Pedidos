@@ -7,6 +7,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.inOrder;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -17,6 +19,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 import com.pedidos.api_pedidos.domain.entity.OrderEntity;
 import com.pedidos.api_pedidos.domain.entity.ProductEntity;
@@ -38,6 +42,8 @@ class OrderCreationTests {
     private TabRepository tabs;
     private OrderItemRepository items;
     private ProductRepository products;
+    private FcmService notifications;
+    private TabService tabService;
     private OrderService service;
     private TabEntity tab;
 
@@ -47,11 +53,12 @@ class OrderCreationTests {
         tabs = mock(TabRepository.class);
         items = mock(OrderItemRepository.class);
         products = mock(ProductRepository.class);
+        notifications = mock(FcmService.class);
+        tabService = mock(TabService.class);
         tab = new TabEntity(BigDecimal.ZERO, new TableEntity("A1"));
         tab.setId(10L);
         service = new OrderService(orders, tabs, items, mock(ItemExtraRepository.class), products,
-                mock(ExtraRepository.class), mock(ProductExtraRepository.class), mock(FcmService.class),
-                mock(TabService.class));
+                mock(ExtraRepository.class), mock(ProductExtraRepository.class), notifications, tabService);
     }
 
     @Test
@@ -124,10 +131,55 @@ class OrderCreationTests {
         verify(items).save(any());
     }
 
-    private static CreateOrderRequest request(OrderItemRequest item) {
+    @Test
+    @DisplayName("TU01/TU10/TU16: pedido válido persiste itens e notifica após recalcular a comanda")
+    void createsOrderWithItemsSnapshotsAndNotifications() {
+        when(tabs.findByIdForUpdate(10L)).thenReturn(Optional.of(tab));
+        ProductEntity product = new ProductEntity("Poke", new BigDecimal("12.50"), null, null, null);
+        product.setId(7L);
+        when(products.findByIdAndDeletedAtIsNull(7L)).thenReturn(Optional.of(product));
+        OrderEntity saved = new OrderEntity(tab);
+        saved.setId(20L);
+        when(orders.save(any(OrderEntity.class))).thenReturn(saved);
+        when(items.save(any())).thenAnswer(call -> call.getArgument(0));
+        when(items.findByOrderId(20L)).thenReturn(List.of());
+        CreateOrderRequest request = request(item((short) 2));
+        request.getItems().getFirst().setObservation("Sem cebola");
+
+        var response = service.create(request);
+
+        ArgumentCaptor<com.pedidos.api_pedidos.domain.entity.OrderItemEntity> itemCaptor =
+                ArgumentCaptor.forClass(com.pedidos.api_pedidos.domain.entity.OrderItemEntity.class);
+        verify(items).save(itemCaptor.capture());
+        assertEquals(new BigDecimal("12.50"), itemCaptor.getValue().getUnitPriceSnapshot());
+        assertEquals("Sem cebola", itemCaptor.getValue().getObservation());
+        assertEquals((short) 2, itemCaptor.getValue().getQuantity());
+        assertEquals(com.pedidos.api_pedidos.domain.enums.OrderStatus.RECEIVED, response.getStatus());
+        assertEquals(20L, response.getId());
+        InOrder sideEffects = inOrder(tabService, notifications);
+        sideEffects.verify(tabService).recalculateTotalValue(10L);
+        sideEffects.verify(notifications).notifyKitchen(20L);
+        sideEffects.verify(notifications).notifyWaiter(10L);
+    }
+
+    @Test
+    @DisplayName("TU06/VL07: soma de linhas repetidas acima de 30 é rejeitada antes de gravar")
+    void rejectsRepeatedProductQuantityOverThirty() {
+        when(tabs.findByIdForUpdate(10L)).thenReturn(Optional.of(tab));
+        CreateOrderRequest request = request(item((short) 15), item((short) 16));
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY,
+                assertThrows(ResponseStatusException.class, () -> service.create(request)).getStatusCode());
+
+        verify(products, times(1)).findByIdAndDeletedAtIsNull(7L);
+        verify(orders, never()).save(any());
+        verify(notifications, never()).notifyKitchen(any());
+    }
+
+    private static CreateOrderRequest request(OrderItemRequest... items) {
         CreateOrderRequest request = new CreateOrderRequest();
         request.setTabId(10L);
-        request.setItems(List.of(item));
+        request.setItems(List.of(items));
         return request;
     }
 
