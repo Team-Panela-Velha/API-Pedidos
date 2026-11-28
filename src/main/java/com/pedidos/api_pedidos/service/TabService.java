@@ -101,6 +101,7 @@ public class TabService {
 
     // ── CRUD padrão ───────────────────────────────────────────────────────────
 
+    @Transactional
     public TabResponse create(TabRequest request) {
         TableEntity table = tableRepository.findByIdAndDeletedAtIsNull(request.getTableId())
                 .orElseThrow(() -> new ResourceNotFoundException("Mesa não encontrada: " + request.getTableId()));
@@ -113,6 +114,7 @@ public class TabService {
         return toResponse(entity);
     }
 
+    @Transactional
     public TabResponse update(Long id, TabRequest request) {
         TabEntity entity = repository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Comanda não encontrada: " + id));
@@ -148,6 +150,7 @@ public class TabService {
     /**
      * Recalcula o valor total da comanda baseado em todos os itens e seus extras.
      */
+    @Transactional
     public void recalculateTotalValue(Long tabId) {
         TabEntity tab = repository.findById(tabId)
                 .orElseThrow(() -> new ResourceNotFoundException("Comanda não encontrada: " + tabId));

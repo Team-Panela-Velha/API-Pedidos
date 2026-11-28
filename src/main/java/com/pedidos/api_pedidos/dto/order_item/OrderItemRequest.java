@@ -28,8 +28,6 @@ public class OrderItemRequest {
 
     /** Explicitly reject the retired IDs-only contract instead of silently ignoring it. */
     public void setExtraIds(List<Long> extraIds) {
-        if (extraIds != null) {
-            throw new IllegalArgumentException("extraIds foi removido; envie extras com extraId e quantity");
-        }
+        throw new IllegalArgumentException("extraIds foi removido; envie extras com extraId e quantity");
     }
 }

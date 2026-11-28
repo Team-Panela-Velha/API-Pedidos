@@ -57,18 +57,19 @@ class OrderCreationTests {
     @Test
     @DisplayName("TU08: carrinho vazio é rejeitado antes de consultar ou gravar dados")
     void rejectsNullAndEmptyRequests() {
-        assertThrows(ResponseStatusException.class, () -> service.create(null));
+        assertThrows(ResponseStatusException.class, () -> service.create((CreateOrderRequest) null));
         CreateOrderRequest empty = new CreateOrderRequest();
         empty.setTabId(10L);
         empty.setItems(List.of());
         assertThrows(ResponseStatusException.class, () -> service.create(empty));
         verify(orders, never()).save(any());
-        verify(tabs, never()).findById(any());
+        verify(tabs, never()).findByIdForUpdate(any());
     }
 
     @Test
     @DisplayName("TU06: quantidade zero ou negativa é rejeitada sem persistência")
     void rejectsNonPositiveQuantities() {
+        when(tabs.findByIdForUpdate(10L)).thenReturn(Optional.of(tab));
         for (short quantity : new short[]{0, -1}) {
             OrderItemRequest item = item((short) quantity);
             assertEquals(HttpStatus.UNPROCESSABLE_ENTITY,
@@ -80,7 +81,7 @@ class OrderCreationTests {
     @Test
     @DisplayName("TU09: item inexistente e produto indisponível são rejeitados")
     void rejectsMissingAndUnavailableProducts() {
-        when(tabs.findById(10L)).thenReturn(Optional.of(tab));
+        when(tabs.findByIdForUpdate(10L)).thenReturn(Optional.of(tab));
         OrderItemRequest item = item((short) 1);
         when(products.findByIdAndDeletedAtIsNull(7L)).thenReturn(Optional.empty());
         assertThrows(ResponseStatusException.class, () -> service.create(request(item)));
@@ -99,7 +100,7 @@ class OrderCreationTests {
         OrderItemRequest item = item((short) 1);
         assertThrows(RuntimeException.class, () -> service.create(request(item)));
         tab.setClosed(true);
-        when(tabs.findById(10L)).thenReturn(Optional.of(tab));
+        when(tabs.findByIdForUpdate(10L)).thenReturn(Optional.of(tab));
         assertThrows(RuntimeException.class, () -> service.create(request(item)));
         verify(orders, never()).save(any());
     }
@@ -107,7 +108,7 @@ class OrderCreationTests {
     @Test
     @DisplayName("TU06: limite de 30 unidades é aceito pelo contrato atual da API")
     void acceptsQuantityThirty() {
-        when(tabs.findById(10L)).thenReturn(Optional.of(tab));
+        when(tabs.findByIdForUpdate(10L)).thenReturn(Optional.of(tab));
         ProductEntity product = new ProductEntity("Poke", new BigDecimal("12.50"), null, null, null);
         product.setId(7L);
         when(products.findByIdAndDeletedAtIsNull(7L)).thenReturn(Optional.of(product));

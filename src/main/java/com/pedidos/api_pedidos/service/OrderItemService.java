@@ -203,7 +203,8 @@ public class OrderItemService {
                 .map(ie -> new ExtraResponse(
                         ie.getExtra().getId(),
                         ie.getExtra().getName(),
-                        ie.getExtra().getPrice(),
+                        ie.getUnitPriceSnapshot() != null ? ie.getUnitPriceSnapshot() : ie.getExtra().getPrice(),
+                        ie.getQuantity(),
                         ie.getExtra().getCreatedAt(), ie.getExtra().getCreatedBy(),
                         ie.getExtra().getUpdatedAt(), ie.getExtra().getUpdatedBy(),
                         ie.getExtra().getDeletedAt(), ie.getExtra().getDeletedBy()))

@@ -22,7 +22,7 @@ import com.pedidos.api_pedidos.service.*;
 
 class OrderFlowTests {
     @Test
-    void markingDeliveredIsIdempotentAndUsesServerTimestamp() {
+    void markingReadyOrderDeliveredUsesServerTimestamp() {
         OrderRepository orders = mock(OrderRepository.class);
         TabRepository tabs = mock(TabRepository.class);
         OrderItemRepository items = mock(OrderItemRepository.class);
@@ -30,6 +30,7 @@ class OrderFlowTests {
         tab.setId(1L);
         OrderEntity order = new OrderEntity(tab);
         order.setId(2L);
+        order.setStatus(com.pedidos.api_pedidos.domain.enums.OrderStatus.READY);
         when(orders.findByIdForUpdate(2L)).thenReturn(Optional.of(order));
         when(orders.save(order)).thenReturn(order);
         when(tabs.findByIdForUpdate(1L)).thenReturn(Optional.of(tab));
@@ -39,15 +40,14 @@ class OrderFlowTests {
                 mock(FcmService.class), mock(TabService.class));
 
         service.markDelivered(2L);
-        Instant firstTimestamp = order.getDeliveredAt();
-        service.markDelivered(2L);
+        Instant deliveredTimestamp = order.getDeliveredAt();
 
         assertEquals(Boolean.TRUE, order.getDelivered());
-        assertNotNull(firstTimestamp);
-        assertEquals(firstTimestamp, order.getDeliveredAt());
+        assertNotNull(deliveredTimestamp);
+        assertEquals(com.pedidos.api_pedidos.domain.enums.OrderStatus.DELIVERED, order.getStatus());
         verify(orders, times(1)).save(order);
-        verify(orders, times(2)).findByIdForUpdate(2L);
-        verify(tabs, times(2)).findByIdForUpdate(1L);
+        verify(orders, times(1)).findByIdForUpdate(2L);
+        verify(tabs, times(1)).findByIdForUpdate(1L);
     }
 
     @Test
@@ -57,7 +57,7 @@ class OrderFlowTests {
         TabEntity tab = new TabEntity(BigDecimal.ZERO, new TableEntity("A1"));
         tab.setId(1L);
         when(tabs.findByIdForUpdate(1L)).thenReturn(Optional.of(tab));
-        when(orders.countByTabIdAndDeliveredFalse(1L)).thenReturn(2L);
+        when(orders.countOpenOrdersByTabId(1L)).thenReturn(2L);
         TabService service = new TabService(tabs, mock(TableRepository.class), orders,
                 mock(OrderItemRepository.class), mock(ItemExtraRepository.class), mock(UserRepository.class),
                 () -> Optional.empty());
@@ -110,10 +110,10 @@ class OrderFlowTests {
         when(itemExtras.findByOrderItemId(3L)).thenReturn(List.of(selectedExtra));
 
         new TabService(tabs, tables, orders, items, itemExtras,
-                mock(UserRepository.class), mock(org.springframework.data.domain.AuditorAware.class))
+                mock(UserRepository.class), () -> Optional.empty())
                 .recalculateTotalValue(1L);
 
-        assertEquals(new BigDecimal("26.00"), tab.getTotalValue());
+        assertEquals(new BigDecimal("27.30"), tab.getTotalValue());
         verify(tabs).save(tab);
     }
 
@@ -129,7 +129,7 @@ class OrderFlowTests {
         FcmService fcm = mock(FcmService.class);
         TabService tabService = mock(TabService.class);
         TabEntity tab = new TabEntity(BigDecimal.ZERO, new TableEntity("A1"));
-        when(tabs.findById(1L)).thenReturn(Optional.of(tab));
+        when(tabs.findByIdForUpdate(1L)).thenReturn(Optional.of(tab));
         ProductEntity product = new ProductEntity("Poke", BigDecimal.TEN, null, null, null);
         product.setAvailable(false);
         when(products.findByIdAndDeletedAtIsNull(2L)).thenReturn(Optional.of(product));

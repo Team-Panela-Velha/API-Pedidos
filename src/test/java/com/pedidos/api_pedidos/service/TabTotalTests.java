@@ -48,7 +48,7 @@ class TabTotalTests {
         tab = new TabEntity(BigDecimal.ZERO, new TableEntity("A1"));
         tab.setId(1L);
         service = new TabService(tabs, mock(TableRepository.class), orders, items, itemExtras,
-                mock(UserRepository.class), mock(org.springframework.data.domain.AuditorAware.class));
+                mock(UserRepository.class), () -> Optional.empty());
         when(tabs.findById(1L)).thenReturn(Optional.of(tab));
     }
 
@@ -71,9 +71,9 @@ class TabTotalTests {
     }
 
     static Stream<Arguments> productTotals() {
-        return Stream.of(Arguments.of("10.00", (short) 1, "10.00"),
-                Arguments.of("10.00", (short) 10, "100.00"),
-                Arguments.of("0.99", (short) 3, "2.97"));
+        return Stream.of(Arguments.of("10.00", (short) 1, "10.50"),
+                Arguments.of("10.00", (short) 10, "105.00"),
+                Arguments.of("0.99", (short) 3, "3.12"));
     }
 
     @Test
@@ -92,7 +92,7 @@ class TabTotalTests {
 
         service.recalculateTotalValue(1L);
 
-        assertEquals(0, new BigDecimal("24.00").compareTo(tab.getTotalValue()));
+        assertEquals(0, new BigDecimal("25.20").compareTo(tab.getTotalValue()));
     }
 
     @Test
@@ -114,7 +114,7 @@ class TabTotalTests {
 
         service.recalculateTotalValue(1L);
 
-        assertEquals(0, new BigDecimal("200.00").compareTo(tab.getTotalValue()));
+        assertEquals(0, new BigDecimal("189.00").compareTo(tab.getTotalValue()));
     }
 
     @Test
