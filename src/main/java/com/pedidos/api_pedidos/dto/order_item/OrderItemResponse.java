@@ -55,4 +55,18 @@ public class OrderItemResponse {
     public OrderStatus getStatus() { return status; }
     public List<ExtraResponse> getExtras() { return extras; }
     public Instant getCreatedAt() { return createdAt; }
+
+    /** Line total as the tab subtotal counts it: (unit price + extras price x extra quantity) x item quantity. */
+    public BigDecimal getLineTotal() {
+        if (unitPriceSnapshot == null || quantity == null) return null;
+        BigDecimal perUnit = unitPriceSnapshot;
+        if (extras != null) {
+            for (ExtraResponse extra : extras) {
+                if (extra.getPrice() == null) continue;
+                int extraQuantity = extra.getQuantity() != null ? extra.getQuantity() : 1;
+                perUnit = perUnit.add(extra.getPrice().multiply(BigDecimal.valueOf(extraQuantity)));
+            }
+        }
+        return perUnit.multiply(BigDecimal.valueOf(quantity));
+    }
 }
